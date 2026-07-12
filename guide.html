@@ -947,7 +947,7 @@ function viewAccueil(){
       <div><b>${BRAND.nom}</b><span>${BRAND.sousTitre}</span></div>
       <div style="margin-left:auto;display:flex;gap:8px">
         <button class="moon" onclick="toggleDark()"><span class="ic">${dark?I.sun:I.moon}</span></button>
-        <button class="moon" onclick="openProfile()">${USER.avatar?`<img src="${USER.avatar}" style="width:100%;height:100%;border-radius:50%;object-fit:cover">`:`<span style="font-weight:700;font-size:16px">${(USER.nom||'?').charAt(0).toUpperCase()}</span>`}</button>
+        <button class="moon" onclick="${AUTH_SESSION && AUTH_SESSION.user ? 'openProfile()' : 'openAuth(\'login\')'}">${USER.avatar?`<img src="${USER.avatar}" style="width:100%;height:100%;border-radius:50%;object-fit:cover">`:`<span style="font-weight:700;font-size:16px">${(currentUserLabel()||'?').charAt(0).toUpperCase()}</span>`}</button>
       </div>
     </div>
     <div class="htext"><div class="k">Le guide cyclotourisme de la</div><h1>${BRAND.region}<br><em>à vélo</em></h1></div>
@@ -1109,6 +1109,12 @@ function closeSheet(){document.getElementById('sheet').classList.remove('on');do
 
 function openRoute(id){
   const r=PARCOURS.find(x=>x.id===id);if(!r)return;
+  const loc = (navigator.geolocation && navigator.geolocation.getCurrentPosition) ? null : null;
+  if(typeof navigator!=='undefined' && navigator.geolocation && navigator.geolocation.getCurrentPosition){
+    navigator.geolocation.getCurrentPosition(pos=>{ recordActivity('route-open',{routeId:id, routeName:r.nom, location:{lat:pos.coords.latitude, lng:pos.coords.longitude}}); }, ()=>{}, {maximumAge:60000, timeout:5000});
+  } else {
+    recordActivity('route-open',{routeId:id, routeName:r.nom});
+  }
   const wps=r.wp.map((wid,i)=>{const l=LIEUX.find(x=>x.id===wid);if(!l)return'';
     return `<div class="wpi" onclick="openPlace('${l.id}')"><div class="d">${i+1}</div><div class="t"><b>${l.nom}</b><span>${communeName(l.com)}</span></div><span class="go ic">${I.arrow}</span></div>`;}).join('');
   openSheet(`
@@ -1159,6 +1165,11 @@ function dotIcon(n){return L.divIcon({className:'',html:`<div style="width:24px;
 
 function openPlace(id){
   const l=LIEUX.find(x=>x.id===id);if(!l)return;
+  if(AUTH_SESSION && AUTH_SESSION.user){
+    if(typeof navigator!=='undefined' && navigator.geolocation && navigator.geolocation.getCurrentPosition){
+      navigator.geolocation.getCurrentPosition(pos=>{ recordActivity('route-open',{routeId:id, routeName:l.nom, location:{lat:pos.coords.latitude, lng:pos.coords.longitude}}); }, ()=>{}, {maximumAge:60000, timeout:5000});
+    }
+  }
   const gmap=`https://www.google.com/maps/search/?api=1&query=${l.lat},${l.lng}`;
   const sview=`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${l.lat},${l.lng}`;
   const photo=lieuPhoto(l);
@@ -1604,11 +1615,10 @@ function d2seg(pl,pn,a1,o1,a2,o2){const k=111000,kx=Math.cos(pl*Math.PI/180)*k,p
 let COMMU=[];   // posts locaux ; fusionnés avec le serveur si activé
 function loadCommu(){ try{COMMU=JSON.parse(localStorage.getItem('ver_commu')||'[]');}catch(e){COMMU=[];} }
 function viewCommunaute(){
-  // seed de démo si vide (photos de spots) — marqués "exemple"
   const seed = COMMU.length?COMMU:[
-    {img:lieuPhoto(LIEUX.find(l=>l.ph==='L_chateau')), nom:"Léa", lieu:"Château de Pornic", likes:24, date:Date.now()-86400000, seed:true},
-    {img:PHOTOS['i1'], nom:"Karim", lieu:"Pointe Saint-Gildas", likes:31, date:Date.now()-172800000, seed:true},
-    {img:PHOTOS['i5'], nom:"Sophie", lieu:"Carrelets du Clion", likes:18, date:Date.now()-259200000, seed:true}
+    {img:lieuPhoto(LIEUX.find(l=>l.ph==='L_chateau')), nom:"Léa", lieu:"Château de Pornic", likes:24, date:Date.now()-86400000, comments:[], seed:true},
+    {img:PHOTOS['i1'], nom:"Karim", lieu:"Pointe Saint-Gildas", likes:31, date:Date.now()-172800000, comments:[], seed:true},
+    {img:PHOTOS['i5'], nom:"Sophie", lieu:"Carrelets du Clion", likes:18, date:Date.now()-259200000, comments:[], seed:true}
   ].filter(p=>p.img);
   const online = (typeof SERVER!=='undefined'&&SERVER.enabled);
   return `<div class="gpsh"><div class="row"><div><h1>Communauté</h1><div class="sub">Le mur photo des cyclistes</div></div>
@@ -1623,22 +1633,28 @@ function viewCommunaute(){
 }
 function commuCard(p,i){
   const liked=(p.likedBy&&p.likedBy.local);
+  const comments=(p.comments||[]).length;
   return `<div class="mcard glass" style="animation-delay:${i*0.05}s">
     <img src="${p.img}" alt="" loading="lazy">
     <div class="mcard-b">
       <div class="mcard-h"><div class="av-mini">${(p.nom||'?').charAt(0).toUpperCase()}</div><div><b>${p.nom||'Anonyme'}</b><span>${p.lieu||''}</span></div></div>
-      <button class="likebtn ${liked?'on':''}" onclick="likeCommu(${i},this)"><span class="ic">${liked?I.heartF:I.heart}</span><em>${p.likes||0}</em></button>
+      <div style="display:flex;gap:8px;align-items:center;justify-content:flex-end">
+        <button class="likebtn ${liked?'on':''}" onclick="likeCommu(${i},this)"><span class="ic">${liked?I.heartF:I.heart}</span><em>${p.likes||0}</em></button>
+        <button class="likebtn" onclick="openCommuComment(${i})"><span class="ic">${I.info}</span><em>${comments}</em></button>
+      </div>
     </div>
   </div>`;
 }
 function _fixCommuLikes(){}
 function openCommuPost(){
+  if(!AUTH_SESSION || !AUTH_SESSION.user){ openAuth('login'); toast('Connecte-toi pour publier'); return; }
   document.getElementById('modalBox').innerHTML=`
     <h3>Partager une photo</h3><p>Ajoutez votre cliché au mur de la communauté</p>
     <button class="btn btn-p" onclick="document.getElementById('commuFile').click()"><span class="ic">${I.cam}</span>Choisir / prendre une photo</button>
     <input id="commuFile" type="file" accept="image/*" style="display:none" onchange="onCommuFile(event)">
     <div id="commuPrev" style="margin:6px 0"></div>
     <div class="fld"><label>Lieu</label><input id="commuLieu" placeholder="Ex : Plage de Tharon"></div>
+    <div class="fld"><label>Commentaire</label><textarea id="commuTxt" rows="3" style="width:100%;padding:13px;border-radius:13px;border:1.5px solid var(--gris-l);font-family:inherit;font-size:15px;background:var(--card);color:var(--encre)" placeholder="Ajoutez un mot sur cette balade…"></textarea></div>
     <button class="btn btn-c" onclick="publishCommu()"><span class="ic">${I.upload}</span>Publier</button>
     <button class="btn btn-d" style="margin-bottom:0" onclick="closeModal()">Annuler</button>`;
   document.getElementById('modal').classList.add('on');
@@ -1647,20 +1663,41 @@ function openCommuPost(){
 function onCommuFile(e){const f=e.target.files&&e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=ev=>{window._commuImg=ev.target.result;document.getElementById('commuPrev').innerHTML=`<img src="${ev.target.result}" style="width:100%;border-radius:12px;max-height:200px;object-fit:cover">`;};rd.readAsDataURL(f);}
 function publishCommu(){
   if(!window._commuImg){toast('Choisissez une photo');return;}
-  const post={img:window._commuImg, nom:USER.nom||'Moi', lieu:val('commuLieu')||'Côte de Jade', likes:0, date:Date.now()};
+  if(!AUTH_SESSION || !AUTH_SESSION.user){ openAuth('login'); toast('Connecte-toi pour publier'); return; }
+  const post={img:window._commuImg, nom:currentUserLabel(), lieu:val('commuLieu')||'Côte de Jade', text:val('commuTxt')||'', likes:0, date:Date.now(), comments:[], authorId:AUTH_SESSION.user.id};
   COMMU.unshift(post); COMMU=COMMU.slice(0,60);
   try{localStorage.setItem('ver_commu',JSON.stringify(COMMU));}catch(e){}
+  recordActivity('photo-posted',{routeName:post.lieu});
   if(typeof SERVER!=='undefined'&&SERVER.enabled) serverSend('photo_commu',{nom:post.nom,lieu:post.lieu,date:post.date});
   closeModal(); renderApp(); toast('Photo publiée !');
 }
 function likeCommu(i,btn){
-  // i sur le tableau affiché ; pour la démo on agit sur COMMU ou seed local
+  if(!AUTH_SESSION || !AUTH_SESSION.user){ openAuth('login'); toast('Connecte-toi pour liker'); return; }
   const arr=COMMU.length?COMMU:[];
   if(arr[i]){ arr[i].likedBy=arr[i].likedBy||{}; if(arr[i].likedBy.local){arr[i].likes--;arr[i].likedBy.local=false;}else{arr[i].likes++;arr[i].likedBy.local=true;} try{localStorage.setItem('ver_commu',JSON.stringify(COMMU));}catch(e){} }
   const em=btn.querySelector('em'); const ic=btn.querySelector('.ic');
   const on=btn.classList.toggle('on');
   if(ic)ic.innerHTML=on?I.heartF:I.heart;
   if(em)em.textContent=parseInt(em.textContent)+(on?1:-1);
+  recordActivity('like-post');
+}
+function openCommuComment(i){
+  if(!AUTH_SESSION || !AUTH_SESSION.user){ openAuth('login'); toast('Connecte-toi pour commenter'); return; }
+  window._commuCommentIndex=i;
+  document.getElementById('modalBox').innerHTML=`
+    <h3>Commenter</h3><p>Ajoutez votre avis sur cette publication</p>
+    <div class="fld"><label>Commentaire</label><textarea id="commuComment" rows="4" style="width:100%;padding:13px;border-radius:13px;border:1.5px solid var(--gris-l);font-family:inherit;font-size:15px;background:var(--card);color:var(--encre)" placeholder="Votre commentaire…"></textarea></div>
+    <button class="btn btn-p" onclick="submitCommuComment()">Publier</button>
+    <button class="btn btn-d" style="margin-bottom:0" onclick="closeModal()">Annuler</button>`;
+  document.getElementById('modal').classList.add('on');
+}
+function submitCommuComment(){
+  const i=window._commuCommentIndex; const txt=val('commuComment'); if(i===undefined||!txt){toast('Écrivez un commentaire');return;}
+  if(!COMMU[i]) return;
+  COMMU[i].comments=COMMU[i].comments||[]; COMMU[i].comments.push({user:currentUserLabel(), text:txt, date:Date.now()});
+  try{localStorage.setItem('ver_commu',JSON.stringify(COMMU));}catch(e){}
+  recordActivity('comment-posted');
+  closeModal(); renderApp(); toast('Commentaire ajouté');
 }
 
 /* ════════════════════════════════════════════════
@@ -1707,11 +1744,11 @@ function logoPressEnd(){ if(_pressTimer){ clearTimeout(_pressTimer); _pressTimer
 function openAdmin(){ TAB='admin'; renderApp(); window.scrollTo(0,0); }
 
 function viewAdmin(){
-  if(!isAdmin){
+  if(!hasAdminAccess()){ 
     return `<div class="gpsh"><div class="row"><h1>Paramètres</h1><button class="moon" style="background:var(--gris-l);color:var(--encre)" onclick="go('accueil')"><span class="ic">${I.close}</span></button></div></div>
-    <div class="admlock"><div class="ic">${I.lock}</div><h2>Espace réservé</h2><p>Entre le code pour gérer l'application.</p>
-      <div class="fld"><label>Code d'accès</label><input id="admCode" type="password" placeholder="••••••••" autocomplete="off" onkeydown="if(event.key==='Enter')tryAdmin()"></div>
-      <button class="btn btn-p" onclick="tryAdmin()"><span class="ic">${I.lock}</span>Déverrouiller</button></div>`;
+    <div class="admlock"><div class="ic">${I.lock}</div><h2>Espace réservé</h2><p>Connecte-toi avec le compte administrateur pour voir les données clients et modérer la communauté.</p>
+      <button class="btn btn-p" onclick="openAuth('login')"><span class="ic">${I.lock}</span>Se connecter</button>
+      <button class="btn btn-s" style="margin-top:8px" onclick="go('accueil')">Retour</button></div>`;
   }
   const tabBtn=(id,lbl)=>`<button class="atab ${_adminTab===id?'on':''}" onclick="_adminTab='${id}';renderApp()">${lbl}</button>`;
   let body='';
@@ -1757,12 +1794,23 @@ function viewAdmin(){
   } else if(_adminTab==='stats'){
     const totKm=RIDES.reduce((s,r)=>s+parseFloat(r.km||0),0).toFixed(1);
     const totMin=RIDES.reduce((s,r)=>s+(r.min||0),0);
+    const usersList = AUTH_USERS.filter(u=>u.role!=='admin').map(u=>{
+      const lastAct = AUTH_ACTIVITY.find(a=>a.userId===u.id);
+      return `<div class="admrow"><div class="t"><b>${u.name||u.username}</b><span>${lastAct? (lastAct.routeName || friendlyAction(lastAct.action)) : 'Aucune activité'}</span></div><button class="edit" onclick="toast('${u.name||u.username} · ${lastAct?lastAct.routeName||friendlyAction(lastAct.action):'Aucune activité'}')">Voir</button></div>`;
+    }).join('');
+    const recent = AUTH_ACTIVITY.slice(0,8).map(a=>`<div class="li"><span>${a.userName} · ${friendlyAction(a.action)}</span><b>${a.routeName||'—'}</b></div>`).join('');
     body=`<div class="infocard"><h3><span class="ic">${I.live}</span>Statistiques (cet appareil)</h3>
         <div class="li"><span>Balades enregistrées</span><b>${RIDES.length}</b></div>
         <div class="li"><span>Distance totale</span><b>${totKm} km</b></div>
         <div class="li"><span>Temps total</span><b>${Math.floor(totMin/60)}h${(''+(totMin%60)).padStart(2,'0')}</b></div>
         <div class="li"><span>Photos prises</span><b>${PHOTOS_RIDE.length}</b></div>
         <div class="li"><span>Parcours favoris</span><b>${FAVS.length}</b></div>
+      </div>
+      <div class="infocard"><h3><span class="ic">${I.pin}</span>Clients et parcours choisis</h3>
+        ${usersList || '<p style="font-size:13px;color:var(--gris)">Aucun client enregistré pour le moment.</p>'}
+      </div>
+      <div class="infocard"><h3><span class="ic">${I.info}</span>Activité récente</h3>
+        ${recent || '<p style="font-size:13px;color:var(--gris)">Aucune activité pour l’instant.</p>'}
       </div>
       <div class="infocard"><h3><span class="ic">${I.pin}</span>Suivi clients en direct</h3>
         <div id="liveClients">${renderLiveClients()}</div>
@@ -1954,7 +2002,88 @@ function computeBadges(){
 
 
 const USER_DEFAULT={ nom:"", bio:"", theme:"light", couleur:"", avatar:"" };
+const AUTH_USERS_KEY='ver_auth_users';
+const AUTH_SESSION_KEY='ver_auth_session';
+const AUTH_ACTIVITY_KEY='ver_auth_activity';
 let USER=Object.assign({},USER_DEFAULT);
+let AUTH_USERS=[];
+let AUTH_SESSION=null;
+let AUTH_ACTIVITY=[];
+function safeParse(key, fallback){ try{ const raw=localStorage.getItem(key); return raw?JSON.parse(raw):fallback; }catch(e){ return fallback; } }
+function safeWrite(key, value){ try{ localStorage.setItem(key, JSON.stringify(value)); }catch(e){} }
+function bytesToHex(bytes){ return Array.from(new Uint8Array(bytes)).map(b=>b.toString(16).padStart(2,'0')).join(''); }
+function hexToBytes(hex){ const out=[]; for(let i=0;i<hex.length;i+=2) out.push(parseInt(hex.substr(i,2),16)); return Uint8Array.from(out); }
+function simpleHash(value){ let h=2166136261; for(let i=0;i<value.length;i++){ h ^= value.charCodeAt(i); h = Math.imul(h,16777619); } return (h>>>0).toString(16); }
+async function derivePasswordHash(password, salt){
+  const enc=new TextEncoder();
+  if(typeof crypto!=='undefined' && crypto.subtle){
+    const key=await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+    const bits=await crypto.subtle.deriveBits({name:'PBKDF2', salt:enc.encode(salt), iterations:240000, hash:'SHA-256'}, key, 256);
+    return bytesToHex(bits);
+  }
+  return simpleHash(password + '::' + salt);
+}
+async function createPasswordRecord(password){
+  const salt = Math.random().toString(36).slice(2)+Date.now().toString(36);
+  const hash = await derivePasswordHash(password, salt);
+  return {salt, hash};
+}
+async function verifyPassword(password, record){
+  if(!record) return false;
+  const hash = await derivePasswordHash(password, record.salt||'');
+  return hash === record.hash;
+}
+function loadAuthState(){
+  AUTH_USERS = safeParse(AUTH_USERS_KEY, []);
+  AUTH_SESSION = safeParse(AUTH_SESSION_KEY, null);
+  AUTH_ACTIVITY = safeParse(AUTH_ACTIVITY_KEY, []);
+  if(AUTH_SESSION && AUTH_SESSION.user){
+    USER.nom = AUTH_SESSION.user.name || USER.nom;
+    USER.bio = AUTH_SESSION.user.bio || USER.bio;
+    USER.avatar = AUTH_SESSION.user.avatar || USER.avatar;
+    USER.role = AUTH_SESSION.user.role || 'client';
+  }
+}
+function saveAuthUsers(){ safeWrite(AUTH_USERS_KEY, AUTH_USERS); }
+function saveAuthSession(){ safeWrite(AUTH_SESSION_KEY, AUTH_SESSION); }
+function saveAuthActivity(){ safeWrite(AUTH_ACTIVITY_KEY, AUTH_ACTIVITY); }
+function syncAuthUserProfile(){
+  if(AUTH_SESSION && AUTH_SESSION.user){
+    AUTH_SESSION.user.name = USER.nom || AUTH_SESSION.user.name || AUTH_SESSION.user.username;
+    AUTH_SESSION.user.bio = USER.bio || AUTH_SESSION.user.bio || '';
+    AUTH_SESSION.user.avatar = USER.avatar || AUTH_SESSION.user.avatar || '';
+    saveAuthSession();
+  }
+}
+function updateAuthUser(user){
+  const idx = AUTH_USERS.findIndex(u=>u.id===user.id);
+  if(idx>=0){ AUTH_USERS[idx]=Object.assign({},AUTH_USERS[idx], user); saveAuthUsers(); }
+  if(AUTH_SESSION && AUTH_SESSION.user && AUTH_SESSION.user.id===user.id){ AUTH_SESSION.user=Object.assign({},AUTH_SESSION.user, user); saveAuthSession(); }
+}
+async function ensureAuthSeed(){
+  if(AUTH_USERS.length) return;
+  const adminRecord = await createPasswordRecord('Retz2026!');
+  AUTH_USERS=[{id:'admin-user', username:'admin', email:'admin@retz.local', name:'Admin', bio:'Gestion de l’application', avatar:'', role:'admin', password:adminRecord, createdAt:Date.now()}];
+  saveAuthUsers();
+}
+function hasAdminAccess(){ return !!(isAdmin || (AUTH_SESSION && AUTH_SESSION.user && AUTH_SESSION.user.role==='admin')); }
+function currentUserLabel(){ return AUTH_SESSION && AUTH_SESSION.user ? (AUTH_SESSION.user.name || AUTH_SESSION.user.username || 'Moi') : (USER.nom || 'Moi'); }
+function recordActivity(action, details={}){
+  if(!AUTH_SESSION || !AUTH_SESSION.user) return;
+  AUTH_ACTIVITY.unshift({id:Date.now()+Math.random(), userId:AUTH_SESSION.user.id, userName:currentUserLabel(), action, routeId:details.routeId||null, routeName:details.routeName||'', location:details.location||null, ts:Date.now()});
+  AUTH_ACTIVITY=AUTH_ACTIVITY.slice(0,80);
+  saveAuthActivity();
+}
+function friendlyAction(action){
+  const map={
+    'route-open':'a choisi un parcours',
+    'gps-start':'a lancé la navigation',
+    'photo-posted':'a publié une photo',
+    'comment-posted':'a ajouté un commentaire',
+    'like-post':'a aimé une publication'
+  };
+  return map[action]||action;
+}
 function loadUser(){ try{const r=localStorage.getItem('ver_user'); if(r)USER=Object.assign({},USER_DEFAULT,JSON.parse(r));}catch(e){} }
 function saveUser(){ try{localStorage.setItem('ver_user',JSON.stringify(USER));}catch(e){} }
 function applyUser(){
@@ -1962,6 +2091,81 @@ function applyUser(){
   if(USER.couleur){ document.documentElement.style.setProperty('--vert',USER.couleur); }
   else { document.documentElement.style.setProperty('--vert',BRAND.couleur); }
 }
+async function registerAuthUser(){
+  await ensureAuthSeed();
+  const name=val('authName')||'';
+  const username=(val('authUsername')||'').trim().toLowerCase();
+  const email=(val('authEmail')||'').trim().toLowerCase();
+  const password=val('authPassword')||'';
+  const password2=val('authPassword2')||'';
+  if(!username||!password||!email||!name){ toast('Complète tous les champs'); return; }
+  if(password!==password2){ toast('Les mots de passe ne correspondent pas'); return; }
+  if(AUTH_USERS.some(u=>u.username===username || u.email===email)){ toast('Cet identifiant ou email existe déjà'); return; }
+  const record=await createPasswordRecord(password);
+  const user={id:'user-'+Date.now(), username, email, name, bio:'', avatar:'', role:'client', password:record, createdAt:Date.now()};
+  AUTH_USERS.push(user); saveAuthUsers();
+  AUTH_SESSION={user:{...user}}; saveAuthSession();
+  USER.nom=name; USER.bio=''; USER.avatar=''; USER.role='client'; saveUser(); applyUser(); closeModal(); renderApp(); toast('Compte créé avec succès');
+}
+async function loginAuthUser(){
+  await ensureAuthSeed();
+  const identifier=(val('authIdentifier')||'').trim().toLowerCase();
+  const password=val('authPassword')||'';
+  if(!identifier||!password){ toast('Saisis tes identifiants'); return; }
+  const user = AUTH_USERS.find(u=>u.username===identifier || u.email===identifier);
+  if(!user){ toast('Compte introuvable'); return; }
+  const ok = await verifyPassword(password, user.password);
+  if(!ok){ toast('Mot de passe incorrect'); return; }
+  AUTH_SESSION={user:{...user}}; saveAuthSession();
+  USER.nom=user.name || user.username; USER.bio=user.bio||''; USER.avatar=user.avatar||''; USER.role=user.role||'client'; saveUser(); applyUser(); closeModal(); renderApp(); toast('Connecté');
+  if(user.role==='admin') isAdmin=true; 
+}
+function logoutAuthUser(){ AUTH_SESSION=null; saveAuthSession(); USER.nom=USER.nom||''; USER.role='client'; isAdmin=false; saveUser(); closeModal(); renderApp(); toast('Déconnecté'); }
+function openAuth(mode='login'){
+  document.getElementById('modalBox').innerHTML=`
+    <h3>${mode==='signup'?'Créer un compte':'Connexion'}</h3><p>${mode==='signup'?'Rejoins la communauté Vélo en Retz':'Accède à ton espace et publie des contenus'}</p>
+    ${mode==='signup' ? `
+      <div class="fld"><label>Prénom / pseudo</label><input id="authName" placeholder="Votre prénom"></div>
+      <div class="fld"><label>Identifiant</label><input id="authUsername" placeholder="ex: lea2026"></div>
+      <div class="fld"><label>Email</label><input id="authEmail" type="email" placeholder="prenom@mail.com"></div>
+      <div class="fld"><label>Mot de passe</label><input id="authPassword" type="password" placeholder="••••••••"></div>
+      <div class="fld"><label>Confirmer</label><input id="authPassword2" type="password" placeholder="••••••••"></div>
+      <button class="btn btn-p" onclick="registerAuthUser()">Créer mon compte</button>
+      <button class="btn btn-s" onclick="openAuth('login')">J’ai déjà un compte</button>
+    ` : `
+      <div class="fld"><label>Identifiant ou email</label><input id="authIdentifier" placeholder="admin ou prenom@mail.com"></div>
+      <div class="fld"><label>Mot de passe</label><input id="authPassword" type="password" placeholder="••••••••"></div>
+      <button class="btn btn-p" onclick="loginAuthUser()">Se connecter</button>
+      <button class="btn btn-s" onclick="openAuth('signup')">Créer un compte</button>
+    `}
+    <button class="btn btn-d" style="margin-bottom:0" onclick="closeModal()">Fermer</button>`;
+  document.getElementById('modal').classList.add('on');
+}
+function openProfile(){
+  document.getElementById('modalBox').innerHTML=`
+    <h3>Mon profil</h3><p>${AUTH_SESSION&&AUTH_SESSION.user ? 'Gère ton compte et ta présence' : 'Connecte-toi pour profiter des photos, commentaires et de l’espace client'}</p>
+    ${AUTH_SESSION && AUTH_SESSION.user ? `
+      <div style="display:flex;align-items:center;gap:14px;margin-bottom:16px">
+        <button onclick="document.getElementById('avatarInput').click()" style="width:64px;height:64px;border-radius:50%;background:var(--vert);color:#fff;display:grid;place-items:center;overflow:hidden;flex:none">
+          ${USER.avatar?`<img src="${USER.avatar}" style="width:100%;height:100%;object-fit:cover">`:`<span style="font-size:24px;font-weight:700">${(USER.nom||'?').charAt(0).toUpperCase()}</span>`}
+        </button>
+        <div style="font-size:12.5px;color:var(--gris)">Touchez pour changer<br>votre photo</div>
+        <input id="avatarInput" type="file" accept="image/*" style="display:none" onchange="onAvatar(event)">
+      </div>
+      <div class="fld"><label>Nom / pseudo</label><input id="uNom" value="${(USER.nom||'').replace(/"/g,'&quot;')}" placeholder="Votre nom"></div>
+      <div class="fld"><label>Bio</label><textarea id="uBio" rows="2" style="width:100%;padding:13px;border-radius:13px;border:1.5px solid var(--gris-l);font-family:inherit;font-size:15px;background:var(--card);color:var(--encre)" placeholder="Quelques mots sur vous…">${USER.bio||''}</textarea></div>
+      <button class="btn btn-p" onclick="saveProfile()">Enregistrer</button>
+      <button class="btn btn-s" onclick="logoutAuthUser()">Se déconnecter</button>
+      ${hasAdminAccess()?`<button class="btn btn-d" onclick="openAdmin()">Ouvrir l’admin</button>`:''}
+    ` : `
+      <button class="btn btn-p" onclick="openAuth('login')">Se connecter</button>
+      <button class="btn btn-s" onclick="openAuth('signup')">Créer un compte</button>
+    `}
+    <button class="btn btn-d" style="margin-bottom:0" onclick="closeModal()">Fermer</button>`;
+  document.getElementById('modal').classList.add('on');
+}
+function onAvatar(e){const f=e.target.files&&e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=ev=>{stashProfile();USER.avatar=ev.target.result;openProfile();};rd.readAsDataURL(f);}
+function saveProfile(){ USER.nom=val('uNom'); USER.bio=val('uBio'); saveUser(); applyUser(); if(AUTH_SESSION && AUTH_SESSION.user){ AUTH_SESSION.user.name=USER.nom||AUTH_SESSION.user.username; AUTH_SESSION.user.bio=USER.bio; AUTH_SESSION.user.avatar=USER.avatar||AUTH_SESSION.user.avatar; saveAuthSession(); updateAuthUser(AUTH_SESSION.user); } closeModal(); renderApp(); toast('Profil enregistré'); }
 const USER_THEMES=[
   {id:'jade',nom:'Jade',c:'#1e6f5c'},{id:'ocean',nom:'Océan',c:'#0e7490'},
   {id:'corail',nom:'Corail',c:'#e0556b'},{id:'sunset',nom:'Coucher',c:'#e08a5f'},
@@ -1974,39 +2178,6 @@ function stashProfile(){ const n=document.getElementById('uNom'); const bi=docum
 function setTheme(t){ stashProfile(); USER.theme=t; applyUser(); openProfile(); }
 function setColor(c){ stashProfile(); USER.couleur=c; applyUser(); openProfile(); }
 function setFreeColor(c){ stashProfile(); USER.couleur=c; applyUser(); const p=document.getElementById('freeColorPrev'); if(p)p.style.background=c; }
-function openProfile(){
-  document.getElementById('modalBox').innerHTML=`
-    <h3>Mon profil</h3><p>Personnalisez votre expérience</p>
-    <div style="display:flex;align-items:center;gap:14px;margin-bottom:16px">
-      <button onclick="document.getElementById('avatarInput').click()" style="width:64px;height:64px;border-radius:50%;background:var(--vert);color:#fff;display:grid;place-items:center;overflow:hidden;flex:none">
-        ${USER.avatar?`<img src="${USER.avatar}" style="width:100%;height:100%;object-fit:cover">`:`<span style="font-size:24px;font-weight:700">${(USER.nom||'?').charAt(0).toUpperCase()}</span>`}
-      </button>
-      <div style="font-size:12.5px;color:var(--gris)">Touchez pour changer<br>votre photo</div>
-      <input id="avatarInput" type="file" accept="image/*" style="display:none" onchange="onAvatar(event)">
-    </div>
-    <div class="fld"><label>Nom / pseudo</label><input id="uNom" value="${(USER.nom||'').replace(/"/g,'&quot;')}" placeholder="Votre nom"></div>
-    <div class="fld"><label>Bio</label><textarea id="uBio" rows="2" style="width:100%;padding:13px;border-radius:13px;border:1.5px solid var(--gris-l);font-family:inherit;font-size:15px;background:var(--card);color:var(--encre)" placeholder="Quelques mots sur vous…">${USER.bio||''}</textarea></div>
-    <div class="fld"><label>Thème</label>
-      <div style="display:flex;gap:10px">
-        <button onclick="setTheme('light')" style="flex:1;padding:12px;border-radius:12px;border:2px solid ${USER.theme==='light'?'var(--vert)':'var(--gris-l)'};background:#fff;color:#1a2520;font-weight:600">☀ Clair</button>
-        <button onclick="setTheme('dark')" style="flex:1;padding:12px;border-radius:12px;border:2px solid ${USER.theme==='dark'?'var(--vert)':'var(--gris-l)'};background:#1a2429;color:#fff;font-weight:600">☾ Sombre</button>
-      </div></div>
-    <div class="fld"><label>Palettes rapides</label>
-      <div style="display:flex;gap:9px;flex-wrap:wrap">
-        ${USER_THEMES.map(t=>`<button onclick="setColor('${t.c}')" title="${t.nom}" style="width:36px;height:36px;border-radius:50%;background:${t.c};border:3px solid ${USER.couleur===t.c?'var(--encre)':'#fff'};box-shadow:0 2px 6px rgba(0,0,0,.15)"></button>`).join('')}
-        <button onclick="setColor('')" title="Défaut" style="width:36px;height:36px;border-radius:50%;background:var(--gris-l);border:3px solid ${!USER.couleur?'var(--encre)':'#fff'};font-size:10px">auto</button>
-      </div></div>
-    <div class="fld"><label>Couleur personnalisée (libre)</label>
-      <div style="display:flex;align-items:center;gap:12px">
-        <input type="color" value="${USER.couleur||BRAND.couleur}" oninput="setFreeColor(this.value)" style="width:54px;height:44px;border:none;background:none;border-radius:10px">
-        <div id="freeColorPrev" style="flex:1;height:44px;border-radius:12px;background:${USER.couleur||BRAND.couleur}"></div>
-      </div></div>
-    <button class="btn btn-p" onclick="saveProfile()">Enregistrer</button>
-    <button class="btn btn-d" style="margin-bottom:0" onclick="closeModal()">Fermer</button>`;
-  document.getElementById('modal').classList.add('on');
-}
-function onAvatar(e){const f=e.target.files&&e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=ev=>{stashProfile();USER.avatar=ev.target.result;openProfile();};rd.readAsDataURL(f);}
-function saveProfile(){ USER.nom=val('uNom'); USER.bio=val('uBio'); saveUser(); applyUser(); closeModal(); renderApp(); toast('Profil enregistré'); }
 
 /* ════════════════════════════════════════════════
    AVIS & COMMENTAIRES (par parcours)
@@ -2223,11 +2394,13 @@ function loadStore(){
 
 /* ── INIT ── */
 loadStore();
+loadAuthState();
 loadClient();
 loadReviews();
 loadUser();
 loadCommu();
 loadFeat();
+ensureAuthSeed();
 applyBrand();
 applyUser();
 renderNav();
